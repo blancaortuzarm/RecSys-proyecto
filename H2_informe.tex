@@ -1,0 +1,398 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+% babel spanish no disponible en este entorno TeX
+
+\usepackage{geometry}
+\geometry{top=2.2cm, bottom=2.2cm, left=2.5cm, right=2.5cm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{parskip}
+\usepackage{enumitem}
+\setlength{\parskip}{4pt}
+
+\newcommand{\best}[1]{\cellcolor{green!25}\textbf{#1}}
+\newcommand{\worst}[1]{\cellcolor{blue!18}#1}
+
+\hypersetup{colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue}
+
+\title{\textbf{Green RecSys: Comparación de la Tasa de Emisiones\\
+de Carbono en Sistemas Recomendadores Basados en Conocimiento}\\[4pt]
+\large Hito 2 -- Informe Intermedio (Midterm)}
+
+\author{Tomas Caillabet, Joaquín Rivas, Blanca Ortuzar\\
+IIC3633 -- Sistemas Recomendadores, 2026-1 -- PUC Chile}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+% -----------------------------------------------------------------------
+\section{Revisión del plan y ajustes}
+
+En el Hito 1 planificamos tres líneas de trabajo:
+(i)~implementar modelos GNN-based como KGAT~\cite{kgat} y KGIN~\cite{kgin},
+(ii)~evaluar, de ser factible, modelos contrastivos como KGCL~\cite{kgcl} o KGRec~\cite{kgrec},
+y (iii)~realizar \emph{fine-tuning} de hiperparámetros. El avance real fue modificado con
+tres ajustes justificados:
+
+\begin{itemize}
+    \item \textbf{Ampliación de familias de modelos:}
+Incorporamos nueve modelos KG-aware nuevos que cubren todas las familias relevantes:
+vía RecBole~\cite{recbole}, CFKG~\cite{cfkg} (embedding), RippleNet~\cite{ripplenet}
+(propagación), y KGCN~\cite{kgcn}/KGNNLS~\cite{kgnnls} (GNN); y vía el framework
+SSLRec~\cite{sslrec}, KGIN~\cite{kgin} (GNN de intención), KGCL~\cite{kgcl} (contrastivo),
+KGRec~\cite{kgrec} (auto-supervisado) y DiffKG~\cite{diffkg} (difusión). Esto permite comparar
+seis paradigmas KG-aware distintos en el análisis del trade-off calidad/CO$_2$. Consideramos que cubrir todos los modelos estado del arte es más valioso que cubrir algunos modelos en múltiples \textit{dataset}, por lo que enfocamos el Hito 2 en tener todos los modelos que queremos estudiar funcionando.
+
+    \item \textbf{\emph{Fine-tuning} ligero, no exhaustivo:}
+En lugar de una búsqueda en grilla completa, aplicamos un ajuste ligero y controlado. La búsqueda exhaustiva se
+traslada a H3.
+
+    \item \textbf{Foco en un dataset:}
+Por restricciones de tiempo y costo computacional, los experimentos de esta etapa se concentran
+en \textbf{MovieLens-100k}. Este dataset es suficiente para demostrar el trade-off CO$_2$/calidad
+que es el objetivo central del proyecto, y opera a una escala comparable a la de trabajos previos
+en sistemas recomendadores sostenibles~\cite{spillo}. La extensión
+a más datasets queda para H3.
+
+\end{itemize}
+
+
+El único modelo planificado que no logró ejecutarse fue \textbf{KGAT}, por una incompatibilidad
+estructural de librerías (DGL/\texttt{torchdata}) detallada en el Anexo.
+
+% -----------------------------------------------------------------------
+\section{Nuevos modelos implementados}
+
+Incorporamos nueve modelos KG-aware sobre los cinco baselines de H1. Cinco se ejecutan vía
+RecBole~\cite{recbole} (misma API e infraestructura de medición que H1) y cuatro vía
+SSLRec~\cite{sslrec}, integrados mediante un subproceso que convierte nuestros datos al formato
+de SSLRec, entrena el modelo y mide sus emisiones con el mismo \texttt{EmissionsTracker}.
+
+\textbf{CFKG}~\cite{cfkg} (\emph{Collaborative Filtering with Knowledge Graph}): Modelo de \emph{embedding} que extiende TransE al espacio usuario-ítem-entidad,
+modelando tanto interacciones colaborativas como relaciones del grafo de conocimiento
+en un único espacio vectorial. Aporta la familia \emph{embedding-based} más simple.
+
+\textbf{RippleNet}~\cite{ripplenet}:
+Modelo de propagación que simula el efecto ``ripple'' de las preferencias del usuario
+sobre el KG: a partir de los ítems consumidos, expande en $k$ saltos las entidades
+relacionadas y agrega la señal de manera ponderada por relevancia. Captura preferencias
+de múltiple orden sin requerir una GNN explícita.
+
+\textbf{KGCN}~\cite{kgcn} (\emph{Knowledge Graph Convolutional Networks}):
+Extiende las redes convolucionales en grafo al espacio del KG, agregando vecindades
+de los ítems con atención por relación. Incorpora señal de usuario al calcular los
+pesos de atención, haciéndolo personalizado.
+
+\textbf{KGIN}~\cite{kgin}: GNN que modela las \emph{intenciones} latentes detrás de las
+interacciones, descomponiendo la señal usuario--ítem en factores de intención sobre el KG.
+
+\textbf{KGNNLS}~\cite{kgnnls} (\emph{Knowledge-aware GNN with Label Smoothness}).
+Variante de KGCN que añade regularización por suavidad de etiquetas (\emph{label
+smoothness}), penalizando predicciones inconsistentes entre ítems cercanos en el KG.
+Reduce el sobreajuste en grafos densos.
+
+\textbf{KGCL}~\cite{kgcl} y \textbf{KGRec}~\cite{kgrec}: aprendizaje \emph{contrastivo} y
+\emph{auto-supervisado} sobre el KG; usan aumentaciones y racionalización del grafo para obtener
+representaciones más robustas frente al ruido del KG.
+
+\textbf{DiffKG}~\cite{diffkg}: modelo de \emph{difusión} que denoisa el KG y genera
+representaciones mediante un proceso generativo iterativo.
+
+\begin{table}[h!]
+\centering
+\caption{Modelos evaluados en H2. Los cinco primeros son baselines de H1.}
+\label{tab:modelos}
+\small
+\begin{tabular}{lllll}
+\toprule
+\textbf{Modelo} & \textbf{Tipo} & \textbf{Familia} & \textbf{Framework} & \textbf{Estado} \\
+\midrule
+Random       & Heurística   & Trivial                     & propio   & OK \\
+MostPopular  & Heurística   & Trivial                     & propio   & OK \\
+CKE~\cite{cke}        & Embedding    & TransR + MF                 & RecBole  & OK \\
+KTUP~\cite{ktup}      & Translation  & TransH + Multi-task         & RecBole  & OK \\
+MKR~\cite{mkr}        & Multi-task   & Cross\&Compress             & RecBole  & OK \\
+\midrule
+CFKG~\cite{cfkg}      & Embedding    & TransE + CF                 & RecBole  & OK \\
+RippleNet~\cite{ripplenet} & Propagación & Ripple multi-hop       & RecBole  & OK \\
+KGAT~\cite{kgat}      & GNN          & Att. propagation            & RecBole  & Falló \\
+KGCN~\cite{kgcn}      & GNN          & Convolución + atención      & RecBole  & OK \\
+KGNNLS~\cite{kgnnls}  & GNN          & Conv. + label smooth.       & RecBole  & OK \\
+\midrule
+KGIN~\cite{kgin}      & GNN          & Intent-aware                & SSLRec   & OK \\
+KGCL~\cite{kgcl}      & Contrastivo  & Contrastive learning        & SSLRec   & OK \\
+KGRec~\cite{kgrec}    & Auto-superv. & Self-sup. rationalization   & SSLRec   & OK \\
+DiffKG~\cite{diffkg}  & Difusión     & Score diffusion             & SSLRec   & OK \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------
+\section{Configuración experimental}
+
+Los experimentos se ejecutaron sobre \textbf{MovieLens-100k} (943 usuarios, 1.682 ítems,
+100.000 interacciones, 2.893 tríplas KG, densidad 6.30\%), con \emph{split} aleatorio 80/20
+(misma semilla para todos los modelos, de modo que entrenan y evalúan sobre las mismas
+particiones). Los modelos RecBole usan \texttt{embedding\_size}=64 (MKR 32 por memoria) y
+\texttt{epochs}=15 con \emph{learning rate} por modelo; los de SSLRec, 30 \emph{epochs}. Las
+emisiones de CO$_2$eq se midieron con CodeCarbon~\cite{codecarbon}
+(\texttt{OfflineEmissionsTracker}, GPU incluida) en Google Colab con GPU
+NVIDIA A100-SXM4-80GB. Las métricas de ranking se calculan con $K=10$.
+
+Para los modelos RecBole y los baselines reportamos el conjunto completo
+de métricas (Precision, Recall, nDCG, MAP, MRR, diversidad, cobertura, novedad). Para los modelos
+SSLRec recuperamos únicamente \textbf{Recall@10} y \textbf{nDCG@10} desde su propio evaluador
+(mismo \emph{split} y ranking \emph{full} sobre todo el catálogo, por lo que son comparables); las
+métricas de diversidad/novedad de estos modelos se marcan ``--'' y se reportarán en H3. Adicionalmente se reporta la métrica derivada \textbf{nDCG por gramo de CO$_2$eq}
+como indicador de eficiencia ambiental.
+
+
+% -----------------------------------------------------------------------
+\section{Problemas identificados y soluciones}
+
+KGAT en RecBole depende de DGL para operar grafos heterogéneos. La incompatibilidad original
+(\texttt{edge\_subgraph(..., preserve\_nodes=True)}, eliminado en DGL $\geq$2.0) se parcheó
+reemplazando el argumento por \texttt{relabel\_nodes=False}. Esto expuso un problema más profundo:
+DGL (2.3.x) importa \texttt{torchdata.dataloader2.graph} en su módulo \texttt{graphbolt}, submódulo
+que \texttt{torchdata} eliminó al deprecar \texttt{dataloader2}~\cite{torchdata-removal}; el problema
+fue reportado por la comunidad~\cite{dgl-issue-7362} y resuelto en versiones posteriores de
+DGL~\cite{dgl-releases}, pero sin \emph{wheels} para el PyTorch/CUDA de Colab. Se intentó además
+crear \texttt{torchdata} como \emph{stub} en \texttt{sys.modules}, pero DGL desciende recursivamente
+por el árbol de submódulos (\texttt{dataloader2} $\to$ \texttt{dataloader2.graph} $\to$ clases como
+\texttt{Mapper}, \texttt{IterDataPipe}), lo que requeriría re-implementar la librería completa
+\cite{dgl-graphbolt-src}. Se concluye que KGAT presenta una brecha de versiones estructural, no un
+\emph{bug} parcheable, por lo que se descarta de esta etapa.
+
+
+% -----------------------------------------------------------------------
+\section{Resultados}
+
+La Tabla~\ref{tab:resultados} presenta los resultados de los doce modelos que ejecutaron.
+
+\begin{table}[h!]
+\centering
+\caption{Resultados en ml-100k. En verde y negrita el mejor valor por métrica; en azul el
+peor. Para CO$_2$ y tiempo, menor es mejor. ``--'' = no medido por SSLRec.}
+\label{tab:resultados}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Modelo} &
+  \textbf{nDCG@10} &
+  \textbf{Recall@10} &
+  \textbf{Diversity} &
+  \textbf{Novelty} &
+  \textbf{CO$_2$ (mg)} &
+  \textbf{Train (s)} &
+  \textbf{nDCG/gCO$_2$} \\
+\midrule
+Random      & \worst{0.0142} & \worst{0.0057} & \best{0.5057} & \best{58.03} & 2.59  & 0.30  & 5.541 \\
+MostPopular & 0.2217 & 0.1160 & 0.4040 & \worst{14.37} & \best{0.87}  & \best{0.10}  & \best{254.84} \\
+\midrule
+CKE         & 0.0445 & 0.0186 & 0.4098 & 18.82 & 629.3 & 58.0  & 0.0706 \\
+KTUP        & 0.0234 & 0.0080 & 0.4193 & 19.78 & 774.8 & 82.5  & 0.0302 \\
+MKR         & 0.0383 & 0.0154 & 0.4267 & 22.18 & \worst{2334.7} & \worst{252.1} & 0.0164 \\
+\midrule
+CFKG        & 0.0308 & 0.0129 & 0.4128 & 15.29 & 332.8 & 34.6  & 0.0924 \\
+RippleNet   & 0.0231 & 0.0112 & 0.4299 & 30.31 & 1632.6 & 137.8 & \worst{0.0141} \\
+KGCN        & 0.0469 & 0.0201 & 0.4040 & 22.46 & 571.6 & 58.8  & 0.0821 \\
+KGNNLS      & 0.0470 & 0.0201 & \worst{0.4039} & 22.46 & 595.1 & 61.6  & 0.0790 \\
+\midrule
+KGIN        & 0.0556 & 0.0240 & -- & -- & 889.7 & 95.8 & 0.0625 \\
+KGRec       & 0.2556 & 0.1136 & -- & -- & 877.2 & 83.1 & 0.2914 \\
+DiffKG      & 0.3398 & 0.1819 & -- & -- & 1079.4 & 97.8 & 0.3148 \\
+KGCL        & \best{0.3903} & \best{0.2154} & -- & -- & 1257.6 & 108.7 & 0.3103 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection*{Análisis preliminar}
+
+\textbf{(i) Los modelos contrastivos y de difusión superan a MostPopular en calidad:} KGCL (nDCG@10 = 0.3903, Recall@10 = 0.2154), DiffKG (0.3398) y KGRec (0.2556) son
+los \emph{únicos} métodos que superan el nDCG@10 de MostPopular (0.2217). Esto contrasta con H1,
+donde ningún modelo KG-aware lograba batir a MostPopular, y confirma el valor del aprendizaje
+contrastivo/auto-supervisado sobre el KG en datasets densos. (Estas métricas provienen del
+evaluador de SSLRec sobre el mismo \emph{split}; su validación cruzada queda para H3.)
+
+\textbf{(ii) MostPopular domina en eficiencia ambiental, no en calidad absoluta:}
+si bien KGCL, DiffKG y KGRec lo superan en nDCG@10, MostPopular mantiene un costo de CO$_2$
+prácticamente despreciable (0.87 mg), lo que se traduce en una eficiencia ambiental
+(254.84 nDCG/gCO$_2$) tres órdenes de magnitud superior a la de cualquier método KG-aware.
+Esto está en línea con lo observado por Spillo et al.~\cite{spillo}: bajo una restricción
+ambiental estricta, los modelos triviales siguen siendo muy difíciles de superar, aun cuando
+los métodos contrastivos ya los baten en calidad pura.
+
+\textbf{(iii) RippleNet maximiza diversidad y novedad al costo de mayor CO$_2$:}
+RippleNet logra la mayor diversidad (0.4299) y la mayor novedad (30.31) entre los modelos
+KG-aware, pero a un costo de 1632.6 mg de CO$_2$, lo que lo convierte en el segundo modelo más
+costoso ambientalmente tras MKR. Su eficiencia ambiental (0.0141) es la peor de todos los
+métodos KG-aware evaluados.
+
+\textbf{(iv) MKR es el modelo más costoso en términos absolutos:}
+con 2334.7 mg de CO$_2$ y el mayor tiempo de entrenamiento (252.1 s), MKR tiene la mayor huella
+de carbono de todos los modelos, pese a un nDCG@10 de apenas 0.0383 (inferior a KGCN y CKE).
+Su arquitectura \emph{cross-and-compress} de múltiples capas explica este sobrecosto. En
+eficiencia ambiental (0.0164) es el segundo peor, solo por encima de RippleNet.
+
+\textbf{(v) CFKG es el modelo KG-aware de RecBole más eficiente ambientalmente:}
+con 332.8 mg de CO$_2$ y una eficiencia de 0.0924 nDCG/gCO$_2$, CFKG ofrece el mejor
+balance calidad/costo entre los modelos KG-aware ejecutados vía RecBole, aunque sigue por debajo
+de CKE en nDCG absoluto (0.0445 vs.\ 0.0308) y muy por debajo de los modelos SSLRec en eficiencia.
+
+% -----------------------------------------------------------------------
+\section{Trabajo futuro (Hito 3)}
+
+\begin{table}[h!]
+\centering
+\caption{Trabajo futuro -- Hito 3}
+\label{tab:trabajo_futuro}
+\footnotesize
+\begin{tabular}{clp{0.60\linewidth}}
+\toprule
+\textbf{\#} & \textbf{Tarea} & \textbf{Descripción} \\
+\midrule
+1 & Validación cruzada de métricas SSLRec
+  & Recalcular Recall/nDCG y agregar diversidad, cobertura y novedad de
+    KGCL/KGRec/KGIN/DiffKG, para confirmar la comparabilidad con los
+    modelos RecBole. \\[4pt]
+2 & Resolver o reemplazar KGAT
+  & Probar una versión de DGL con \emph{wheels} compatibles o una
+    implementación de KGAT sin DGL, completando así la familia GNN
+    atencional. \\[4pt]
+3 & Fine-tuning de hiperparámetros
+  & Búsqueda en grilla sobre \texttt{embedding\_size} $\in \{32,64\}$,
+    \texttt{n\_layers} y \texttt{learning\_rate}, cuantificando su
+    impacto en calidad y CO$_2$. \\[4pt]
+4 & Extensión a más datasets
+  & Incorporar el resto de los datasets para evaluar cómo escalan las
+    emisiones con el tamaño del catálogo y la densidad del KG. \\
+\bottomrule
+\end{tabular}
+\end{table}
+% -----------------------------------------------------------------------
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem{spillo}
+G. Spillo et al., ``Towards Sustainability-aware Recommender Systems: Analyzing
+the Trade-off Between Algorithms Performance and Carbon Footprint,''
+\emph{Proc. RecSys}, 2023.
+
+\bibitem{cke}
+F. Zhang et al., ``Collaborative Knowledge Base Embedding for Recommender Systems,''
+\emph{Proc. KDD}, 2016.
+
+\bibitem{ktup}
+Y. Cao et al., ``Unifying Knowledge Graph Learning and Recommendation,''
+\emph{Proc. WWW}, 2019.
+
+\bibitem{mkr}
+H. Wang et al., ``Multi-Task Feature Learning for Knowledge Graph Enhanced
+Recommendation,'' \emph{Proc. WWW}, 2019.
+
+\bibitem{kgcn}
+H. Wang et al., ``Knowledge Graph Convolutional Networks for Recommender Systems,''
+\emph{Proc. WWW}, 2019.
+
+\bibitem{kgat}
+X. Wang et al., ``KGAT: Knowledge Graph Attention Network for Recommendation,''
+\emph{Proc. KDD}, 2019.
+
+\bibitem{kgin}
+X. Wang et al., ``Learning Intents behind Interactions with Knowledge Graph for
+Recommendation,'' \emph{Proc. WWW}, 2021.
+
+\bibitem{kgcl}
+Y. Yang et al., ``Knowledge Graph Contrastive Learning for Recommendation,''
+\emph{Proc. SIGIR}, 2022.
+
+\bibitem{kgrec}
+Y. Yang et al., ``Knowledge Graph Self-Supervised Rationalization for
+Recommendation,'' \emph{Proc. KDD}, 2023.
+
+\bibitem{diffkg}
+Y. Jiang et al., ``DiffKG: Knowledge Graph Diffusion Model for Recommendation,''
+\emph{Proc. WSDM}, 2024.
+
+\bibitem{recbole}
+W. X. Zhao et al., ``RecBole: Towards a Unified, Comprehensive and Efficient
+Framework for Recommendation Algorithms,'' \emph{Proc. CIKM}, 2021.
+
+\bibitem{sslrec}
+X. Ren et al., ``SSLRec: A Self-Supervised Learning Framework for Recommendation,''
+\emph{Proc. WSDM}, 2024.
+
+\bibitem{codecarbon}
+B. Courty et al., ``CodeCarbon: Estimate and Track Carbon Emissions from
+Machine Learning Computing,'' \emph{Software, Zenodo}, 2023.
+
+\bibitem{cfkg}
+Q. Ai, V. Azizi, X. Chen, Y. Zhang, ``Learning Heterogeneous Knowledge Base Embeddings
+for Explainable Recommendation,'' \emph{Algorithms (MDPI)}, vol. 11, no. 9, art. 137, 2018.
+
+\bibitem{ripplenet}
+H. Wang et al., ``RippleNet: Propagating User Preferences on the Knowledge Graph
+for Recommender Systems,'' \emph{Proc. CIKM}, 2018.
+
+\bibitem{kgnnls}
+H. Wang et al., ``Knowledge-aware Graph Neural Networks with Label Smoothness
+Regularization for Recommender Systems,'' \emph{Proc. KDD}, 2019.
+
+\bibitem{torchdata-removal}
+PyTorch Team, ``June 2024 Status Update: Removing DataPipes and DataLoader V2,''
+\emph{TorchData}, 2024. \url{https://pypi.org/project/torchdata/}
+
+\bibitem{dgl-graphbolt-src}
+DGL Development Team, ``Source code: \texttt{dgl.graphbolt.dataloader} (v2.3.1),''
+\emph{DGL Documentation}, 2024.
+\url{https://www.dgl.ai/dgl_docs/en/2.3.x/_modules/dgl/graphbolt/dataloader.html}
+
+\bibitem{dgl-releases}
+DGL Development Team, ``Releases -- dmlc/dgl,'' \emph{GitHub}, 2024.
+\url{https://github.com/dmlc/dgl/releases}
+
+\bibitem{dgl-issue-7362}
+DGL Community, ``[GraphBolt] TorchData PyTorch support -- Issue \#7362,''
+\emph{GitHub -- dmlc/dgl}, 2024. \url{https://github.com/dmlc/dgl/issues/7362}
+
+\end{thebibliography}
+
+
+\newpage
+\appendix
+
+\section*{Anexo: Visualizaciones}
+
+Las figuras se generaron desde \texttt{H2\_code.ipynb} sobre los resultados de ml-100k (KGAT se
+omite por no producir resultados).
+
+\begin{figure}[h!]
+  \centering
+  \includegraphics[width=0.80\textwidth]{tradeoff.png}
+  \caption{Trade-off entre calidad (nDCG@10) y emisiones de CO$_2$ (escala logarítmica). Los
+  modelos contrastivos/difusión (KGCL, DiffKG, KGRec) superan a MostPopular en calidad pero a un
+  costo de CO$_2$ tres órdenes de magnitud mayor; MostPopular domina el extremo de bajo costo.}
+  \label{fig:scatter}
+\end{figure}
+
+\begin{figure}[h!]
+  \centering
+  \includegraphics[width=0.80\textwidth]{carbonfp.png}
+  \caption{CO$_2$ promedio (mg) por modelo en ml-100k. MKR, RippleNet y los modelos SSLRec son los
+  más costosos; MostPopular y Random tienen costo casi nulo.}
+  \label{fig:co2}
+\end{figure}
+
+
+\end{document}
